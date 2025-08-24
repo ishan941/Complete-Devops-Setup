@@ -1,0 +1,62 @@
+pipeline {
+  agent any
+  environment {
+    REGISTRY = credentials('docker-registry-credentials-id')
+    IMAGE_NAME = 'your-dockerhub-user/nest-api'
+    NODE_VERSION = '20'
+  }
+  options {
+    ansiColor('xterm')
+    timestamps()
+  }
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+    stage('Install') {
+      agent { docker { image "node:${NODE_VERSION}-alpine" } }
+      steps {
+        sh 'node -v && npm -v'
+        sh 'npm ci'
+      }
+    }
+    stage('Lint & Test') {
+      agent { docker { image "node:${NODE_VERSION}-alpine" } }
+      steps {
+        sh 'npm run lint --if-present'
+        sh 'npm test -- --ci --runInBand'
+      }
+      post {
+        always {
+          junit 'test-results/**/*.xml'
+        }
+      }
+    }
+    stage('Build app') {
+      agent { docker { image "node:${NODE_VERSION}-alpine" } }
+      steps {
+        sh 'npm run build'
+      }
+    }
+    stage('Docker Build') {
+      steps {
+        script {
+          def tag = sh(script: "git rev-parse --short HEAD", returnStdout: true).trim()
+          def image = "${IMAGE_NAME}:${tag}"
+          sh "docker build -t ${image} ."
+          sh "echo ${REGISTRY_PSW} | docker login -u ${REGISTRY_USR} --password-stdin"
+          sh "docker push ${image}"
+          sh "docker tag ${image} ${IMAGE_NAME}:latest"
+          sh "docker push ${IMAGE_NAME}:latest"
+        }
+      }
+    }
+  }
+  post {
+    always {
+      cleanWs()
+    }
+  }
+}
